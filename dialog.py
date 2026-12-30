@@ -43,14 +43,14 @@ LICENSE_SERVER_BASE = "https://forestgeo.info/ForestGeoStudio"
 OPTION1_FEATURE_KEYS = ("csmap", "inyouzu", "mpirrim", "cimap", "colorrelief", "twi", "topex", "zob", "weather", "kikikuru", "sentinel", "airphoto", "boringlog")
 # =====================================================================
 
-# ===================== 国土交通データプラットフォーム（DPF）連携 =====================
-# ボーリング柱状図（国土地盤情報）取得用。
-#   国土交通DPFのGraphQL API（data-platform.mlit.go.jp）はブラウザからの直接fetchを
-#   CORSで許可していないため、自サーバーのPHPプロキシ（dpf-proxy.php。js.php/tile.php
-#   と同じ階層に設置）を経由して呼び出す。DPFのAPIキーはdpf-proxy.php側（サーバー内）
-#   にのみ保持し、boringlog-extension.js・生成HTMLには一切埋め込まない。
-# 例: "https://forestgeo.info/ForestGeoStudio/dpf-proxy.php"（実際の設置先に合わせて変更）
-MLIT_DPF_PROXY_URL = LICENSE_SERVER_BASE + "/dpf-proxy.php"
+# ===================== ボーリング柱状図（KuniJiban連携）=====================
+# 国土地盤情報検索サイト KuniJiban（運営: 国土交通省・土木研究所・港湾空港技術研究所）の
+# 検索API（/viewer/server/search.php）・参照API（/viewer/refer/）を使う。
+# KuniJibanはレスポンスにCORSヘッダーを付与しないためブラウザから直接fetchできず、
+# CORSヘッダーを付け足すだけの薄い中継（kunijiban-proxy.php。js.php/tile.phpと
+# 同じ階層に設置。セッション模倣等は行わない単純なGETリレー）を経由する。
+# APIキーの類は不要（KuniJiban自体が無認証で公開しているAPIのため）。
+KUNIJIBAN_PROXY_URL = LICENSE_SERVER_BASE + "/kunijiban-proxy.php"
 # ==========================================================================
 
 THEMES = {
@@ -134,14 +134,14 @@ def build_data_attribution(basemap_name, basemap_name2, opts):
       - Earth Search by Element 84 : Sentinel-2 API（衛星変化解析）
       - 気象庁     : 気象（ナウキャスト＋台風情報＝1セット）／キキクル＝1セット
       - Open-Meteo : weather API（気象オプションと同時に使用）
-      - 国土交通データプラットフォーム : ボーリング柱状図（国土地盤情報）
+      - 国土地盤情報検索サイト（KuniJiban）: ボーリング柱状図
     """
     gsi = []          # 国土地理院の項目
     jma = []          # 気象庁の項目
     osm = False       # osm.org
     es84 = False      # Earth Search by Element 84
     openmeteo = False # Open-Meteo
-    mlitdpf = False   # 国土交通データプラットフォーム
+    kunijiban = False # 国土地盤情報検索サイト（KuniJiban）
 
     def _add(lst, item):
         if item not in lst:
@@ -164,9 +164,9 @@ def build_data_attribution(basemap_name, basemap_name2, opts):
     if opts.get("sentinel"):
         es84 = True
 
-    # --- 国土交通データプラットフォーム（ボーリング柱状図）---
+    # --- KuniJiban（ボーリング柱状図）---
     if opts.get("boringlog"):
-        mlitdpf = True
+        kunijiban = True
     
     # --- 気象庁・Open-Meteo ---
     if opts.get("weather"):
@@ -186,8 +186,8 @@ def build_data_attribution(basemap_name, basemap_name2, opts):
         groups.append("osm.org/OpenStreetMap")
     if es84:
         groups.append("Earth Search by Element 84/Sentinel-2 API")
-    if mlitdpf:
-        groups.append("国土交通データプラットフォーム/ボーリング柱状図（国土地盤情報）")
+    if kunijiban:
+        groups.append("国土地盤情報検索サイト（KuniJiban）/ボーリング柱状図")
     if jma:
         groups.append("気象庁/" + "、".join(jma))
     if openmeteo:
@@ -2828,7 +2828,7 @@ class ForestGeoStudioDialog(QDialog, FORM_CLASS):
         sentinel_panel_js = ""    # 未使用（Sentinelは左ツールボタンで操作）       
         airphoto_init_js = ""     # 空中写真2時期比較 変化解析 init JS（オプション1）
         airphoto_panel_js = ""    # 未使用（空中写真解析も左ツールボタンで操作）
-        boringlog_init_js = ""    # ボーリング柱状図（国土交通DPF） init JS
+        boringlog_init_js = ""    # ボーリング柱状図（KuniJiban） init JS
         boringlog_panel_js = ""   # ボーリング柱状図 パネルトグル
         kikikuru_init_js = ""     # キキクル init JS
         kikikuru_panel_js = ""    # キキクル パネルトグル
@@ -4143,20 +4143,19 @@ function addExternalTile(){
                 "  }\n"
             ) % _k_vis
 
-        # ---- ボーリング柱状図（国土交通データプラットフォーム・国土地盤情報）オプション ----
+        # ---- ボーリング柱状図（KuniJiban連携）オプション ----
         # 表示中の地図範囲内のボーリング地点をポイントで重畳し、クリックで柱状図
-        # （深度・土質・N値）を取得・表示する。地図移動のたびにDPF APIへ再検索する
-        # 点はweather.jsの風グリッド（moveend再取得）と同様の設計。
-        # DPF APIはCORS未対応のため、自サーバーのdpf-proxy.php経由で呼び出す
-        # （APIキーはプロキシ側にのみ保持し、生成HTMLには含めない）。
+        # （深度・土質・N値）を取得・表示する。国土地盤情報検索サイト KuniJiban の
+        # 検索API・参照APIを、CORS中継用の薄いプロキシ（kunijiban-proxy.php）
+        # 経由で呼び出す。取得・解析自体はすべてboringlog-extension.js側で行う。
         if opts.get("boringlog", False) and opt1_ok:
             _need_opt1("boringlog-extension.js")
             boringlog_cfg = {
                 "theme": {"main": theme["main"], "dark": theme["dark"], "text": theme["text"]},
-                "api": {"baseUrl": MLIT_DPF_PROXY_URL},
+                "api": {"baseUrl": KUNIJIBAN_PROXY_URL},
             }
             boringlog_init_js = (
-                "  // ボーリング柱状図レイヤ（国土交通データプラットフォーム）を追加\n"
+                "  // ボーリング柱状図レイヤ（KuniJiban）を追加\n"
                 "  if (typeof BoringLogExtension !== 'undefined') {\n"
                 "    BoringLogExtension.addToMap(map, %s);\n"
                 "  }\n"
@@ -4164,7 +4163,7 @@ function addExternalTile(){
             _bl_vis = "true" if opts.get("boringlog_vis", True) else "false"
             boringlog_panel_js = (
                 "  if (typeof BoringLogExtension !== 'undefined') {\n"
-                "    BoringLogExtension.addPanelToggle(map, 'ボーリング柱状図（国土地盤情報）', %s);\n"
+                "    BoringLogExtension.addPanelToggle(map, 'ボーリング柱状図（KuniJiban）', %s);\n"
                 "  }\n"
             ) % _bl_vis
 

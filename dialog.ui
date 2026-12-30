@@ -817,7 +817,7 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
         <item>
          <widget class="QCheckBox" name="chkBoringLog">
           <property name="text">
-           <string>地質調査地点・ボーリング柱状図（国土交通データプラットフォーム）を表示/OPT1</string>
+           <string>地質調査地点・ボーリング柱状図（KuniJiban）を表示/OPT1</string>
           </property>
           <property name="toolTip">
            <string>表示中の地図範囲内のボーリング地点を取得してマーカー表示し、クリックで柱状図を確認できます。国土交通省の道路・河川・港湾事業等の地質調査成果が対象で、全国あまねく揃っているわけではありません。</string>
